@@ -3,7 +3,10 @@
 // the phone keeps just the spreadsheet ID, the sign-in token and the
 // lesson dates already seen (for the "new lesson" notice).
 import * as auth from './auth.js';
-import { config, setSpreadsheetId, spreadsheetId } from './config.js';
+import {
+  config, countNewDone, dailyReviewLimit, newDoneToday, setDailyReviewLimit,
+  setSpreadsheetId, spreadsheetId,
+} from './config.js';
 import * as rules from './learning-rules.js';
 import { SheetsClient } from './sheets.js';
 import * as speech from './speech.js';
@@ -44,7 +47,14 @@ function client() {
 }
 
 function dueCards() {
-  return rules.dueReviews(state.reviewQueue, rules.today());
+  const today = rules.today();
+  return rules.todaysReviews(state.reviewQueue, today, dailyReviewLimit(),
+    config.newCardsPerDay, newDoneToday(today));
+}
+
+function waitingCount() {
+  return rules.dueReviews(state.reviewQueue, rules.today()).length
+    - dueCards().length;
 }
 
 function route() {
@@ -121,6 +131,7 @@ async function recordReview(card, result) {
   const sheets = client();
   if (!sheets) return;
   const today = rules.today();
+  const isNew = rules.isNewCard(card);
   const cells = rules.applyReview(card, result, today);
   const itemId = card.item_id;
   await sheets.update('Review_Queue', 'item_id', { [itemId]: cells });
@@ -133,6 +144,7 @@ async function recordReview(card, result) {
       next_review_date: cells.next_review_date,
     },
   });
+  if (isNew) countNewDone(today);
   Object.assign(card, cells);
 }
 
@@ -343,7 +355,10 @@ function reviewPage() {
     state.review = null;
     return `${header('복습 0')}<main>${messages()}
       <div class="empty"><div class="empty-icon">✅</div>
-      <h2>오늘 복습 끝</h2><p>다음 복습 카드는 예정일에 나타납니다.</p>
+      <h2>오늘 복습 끝</h2><p>${waitingCount() > 0
+        ? `오늘 몫을 다 했어요. 남은 ${waitingCount()}장은
+          내일부터 오래된 것부터 나옵니다.`
+        : '다음 복습 카드는 예정일에 나타납니다.'}</p>
       </div></main>`;
   }
   const review = reviewState(card);
@@ -372,6 +387,16 @@ function settingsPage() {
         <button class="primary" type="submit">저장</button>
       </form>
       <p class="hint">시트 주소 /d/ 와 /edit 사이의 값입니다.</p></section>
+    <section><h3>복습</h3>
+      <form data-form="limit">
+        <label>하루 최대 카드 수
+          <input name="limit" type="number" inputmode="numeric" min="0"
+            value="${dailyReviewLimit()}"></label>
+        <button class="primary" type="submit">저장</button>
+      </form>
+      <p class="hint">틀렸거나 애매했던 카드 → 오래 밀린 카드 → 처음 보는 카드
+        (하루 ${config.newCardsPerDay}장까지) 순으로 뽑습니다. 남은 카드는 다음 날로 넘어가고,
+        0이면 제한 없이 모두 보여 줍니다.</p></section>
     <section><h3>Google 계정</h3>
       ${signedIn
         ? '<button class="danger" data-action="sign-out">로그아웃</button>'
@@ -521,6 +546,13 @@ app.addEventListener('input', (event) => {
 });
 
 app.addEventListener('submit', (event) => {
+  if (event.target.dataset.form === 'limit') {
+    event.preventDefault();
+    setDailyReviewLimit(new FormData(event.target).get('limit'));
+    state.notice = `하루 최대 ${dailyReviewLimit()}장으로 저장했어요.`;
+    render();
+    return;
+  }
   if (event.target.dataset.form !== 'sheet') return;
   event.preventDefault();
   setSpreadsheetId(new FormData(event.target).get('spreadsheetId'));

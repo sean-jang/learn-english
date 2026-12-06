@@ -109,6 +109,45 @@ export function dueReviews(queue, today, itemType = null) {
     });
 }
 
+const WEAK_RESULTS = new Set(['INCORRECT', 'PARTIAL']);
+
+export function isNewCard(row) {
+  return cell(row, 'last_reviewed_at') === ''
+    && cell(row, 'last_result') === '';
+}
+
+/**
+ * The cards to show today, at most `limit` a day (0 = no limit):
+ * 1. due cards last answered INCORRECT or PARTIAL,
+ * 2. other reviewed cards, most overdue first, then by priority,
+ * 3. never-reviewed cards, at most `newLimit` a day.
+ * Cards reviewed today (last_reviewed_at === today) and new cards
+ * already started today (`newDoneToday`) count toward the caps. The
+ * rest stay due and, being older, come first on a later day.
+ */
+export function todaysReviews(queue, today, limit, newLimit = 5,
+  newDoneToday = 0) {
+  const due = dueReviews(queue, today);
+  const weak = due.filter(
+    (r) => !isNewCard(r) && WEAK_RESULTS.has(cell(r, 'last_result')));
+  const others = due.filter(
+    (r) => !isNewCard(r) && !WEAK_RESULTS.has(cell(r, 'last_result')));
+  const fresh = due.filter(isNewCard);
+  const newSlots = newLimit > 0
+    ? Math.max(0, newLimit - newDoneToday) : fresh.length;
+  if (!(limit > 0)) {
+    return [...weak, ...others, ...fresh.slice(0, newSlots)];
+  }
+  const done = queue.filter(
+    (r) => cell(r, 'last_reviewed_at') === today).length;
+  const slots = Math.max(0, limit - done);
+  const reviewed = [...weak, ...others];
+  // Keep room for new cards so a backlog never blocks new lessons.
+  const newCount = Math.min(fresh.length, newSlots, slots);
+  const oldCount = Math.min(reviewed.length, slots - newCount);
+  return [...reviewed.slice(0, oldCount), ...fresh.slice(0, newCount)];
+}
+
 /**
  * Review_Queue cell updates for one reported result. CORRECT moves one
  * step up, PARTIAL keeps it, INCORRECT restarts, SKIPPED comes back
