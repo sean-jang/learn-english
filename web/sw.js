@@ -1,6 +1,6 @@
 // Keeps the app shell available offline and quick to open. Google
 // sign-in and Sheets requests always go to the network.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/auth.js', 'js/config.js', 'js/learning-rules.js',
